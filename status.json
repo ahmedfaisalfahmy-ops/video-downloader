@@ -1,15 +1,43 @@
 {
- "heartbeat": 1797801632,
+ "heartbeat": 1797801635,
  "run": "50681346259",
  "jobs": {
   "i1797801626": {
    "id": "i1797801626",
-   "at": 1797801632,
-   "kind": "info",
-   "state": "working",
+   "at": 1797801635,
+   "kind": "video",
+   "state": "done",
    "started": 1797801632,
    "url": "https://www.facebook.com/reel/1586953046265419/",
-   "step": "بنجيب بيانات الفيديو..."
+   "step": "بنجيب بيانات الفيديو...",
+   "ended": 1797801635,
+   "title": "لا تقنطوا من رحمة الله#قران_كريم_ارح_سمعك_وقلبك #عليه_افضل_الصلاه_والسلام #اكتب_شي_توجر_عليه",
+   "uploader": "قــرآن الكريم",
+   "duration": 39.722,
+   "thumb": "https://scontent-iad6-1.xx.fbcdn.net/v/t15.5256-10/786467723_937234315416386_9217091483373491294_n.jpg?stp=dst-jpg_tt6&cstp=mx1080x1920&ctp=s960x960&_nc_cat=101&_nc_map=urlgen_bucketless&ccb=1-7&_nc_sid=50ce42&_nc_ohc=_aM8kuqAlW0Q7kNvwHqXHvX&_nc_oc=AdrSjKODbEL8K1v4PbBnLfRDSB2PEyBJjaBbGbqvClCW5rvcqvmJ5wE_vIHFG1FkaaI&_nc_zt=23&_nc_ht=scontent-iad6-1.xx&_nc_gid=_rIPWIM2ziIIiYSSbishEA&_nc_ss=70389&oh=00_AQV4qrIFlEPAtzt8n5CJAixxFeXoCj681G1vVjTjKtl3rA&oe=6B2E134A",
+   "formats": [
+    {
+     "h": 1920,
+     "ext": "mp4",
+     "size": 0
+    },
+    {
+     "h": 1280,
+     "ext": "mp4",
+     "size": 0
+    },
+    {
+     "h": 960,
+     "ext": "mp4",
+     "size": 0
+    },
+    {
+     "h": 640,
+     "ext": "mp4",
+     "size": 0
+    }
+   ],
+   "extractor": "Facebook"
   },
   "t1797801281": {
    "id": "t1797801281",
