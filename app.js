@@ -136,7 +136,7 @@
   function submit(kind, extra) {
     var payload = Object.assign({ id: newId(), kind: kind, at: Date.now() }, extra || {});
     var send = function (base, mode) {
-      var url = base + "?message=" + encodeURIComponent(JSON.stringify(payload));
+      var url = base + "/publish?message=" + encodeURIComponent(JSON.stringify(payload));
       return fetch(url, { mode: mode || "cors" }).then(function (res) {
         if (mode !== "no-cors" && !res.ok) throw new Error("publish " + res.status);
         return true;
