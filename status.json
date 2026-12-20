@@ -1,7 +1,16 @@
 {
- "heartbeat": 1797802712,
+ "heartbeat": 1797802813,
  "run": "50682513187",
  "jobs": {
+  "601b6d975fb243b8959dccff": {
+   "id": "601b6d975fb243b8959dccff",
+   "at": 1797802813,
+   "kind": "info",
+   "state": "working",
+   "started": 1797802813,
+   "url": "https://www.facebook.com/reel/1586953046265419/",
+   "step": "بنجيب بيانات الفيديو..."
+  },
   "0770984ffff64ef5a7bb40b2": {
    "id": "0770984ffff64ef5a7bb40b2",
    "at": 1797802712,
