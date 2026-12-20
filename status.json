@@ -1,19 +1,28 @@
 {
- "heartbeat": 1797801779,
+ "heartbeat": 1797801783,
  "run": "50681346259",
  "jobs": {
   "f1797801773": {
    "id": "f1797801773",
-   "at": 1797801777,
+   "at": 1797801783,
    "kind": "dl",
-   "state": "working",
+   "state": "done",
    "started": 1797801777,
    "url": "https://www.facebook.com/reel/1586953046265419/",
-   "step": "بنرفع الملف...",
+   "step": "",
    "quality": "720",
    "audio": false,
    "start": null,
-   "end": null
+   "end": null,
+   "ended": 1797801783,
+   "title": "لا تقنطوا من رحمة الله",
+   "file": {
+    "name": "_.mp4",
+    "size": 1180956,
+    "url": "https://github.com/ahmedfaisalfahmy-ops/video-downloader/releases/download/job-f1797801773/_.mp4"
+   },
+   "took": 5,
+   "thumb": ""
   },
   "d1797801683": {
    "id": "d1797801683",
