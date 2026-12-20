@@ -495,11 +495,6 @@ def main():
     processed = set(state.get("processed") or [])
     since = state.get("since") or "all"
 
-    st = read_status()
-    if st.get("heartbeat") and now() - st["heartbeat"] < 90 and st.get("run") != RUN_ID:
-        log("another listener is alive (heartbeat %ss ago) - exiting" % (now() - st["heartbeat"]))
-        return
-
     started = now()
     deadline = started + LOOP_SECONDS
     log("listener up: topic=%s run=%s loop=%ss" % (TOPIC, RUN_ID, LOOP_SECONDS))
