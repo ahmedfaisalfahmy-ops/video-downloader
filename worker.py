@@ -32,7 +32,7 @@ HISTORY = ROOT / "history.json"
 STATE = ROOT / "state.json"
 
 LOOP_SECONDS = int(os.environ.get("VD_LOOP_SECONDS", str(5 * 3600 + 20 * 60)))
-POLL_TIMEOUT = 90
+POLL_TIMEOUT = 20
 HEARTBEAT_EVERY = 600
 MAX_JOB_SECONDS = int(os.environ.get("VD_MAX_JOB_SECONDS", "2400"))
 
@@ -113,16 +113,20 @@ def set_job(job_id, **fields):
 
 # ---------------------------------------------------------------- ntfy
 def ntfy_poll(since_id, max_time=POLL_TIMEOUT):
-    """Stream new messages for up to max_time seconds; returns (messages, last_id)."""
-    url = "%s/%s/json?since=%s" % (NTFY, urllib.parse.quote(TOPIC), urllib.parse.quote(str(since_id)))
+    """Fetch new messages; returns (messages, last_id, http_code)."""
+    url = "%s/%s/json?poll=1&since=%s" % (NTFY, urllib.parse.quote(TOPIC), urllib.parse.quote(str(since_id)))
     try:
         proc = subprocess.run(
-            ["curl", "-sN", "--max-time", str(max_time), url],
-            capture_output=True, text=True, timeout=max_time + 20,
+            ["curl", "-s", "--max-time", str(max_time), "-w", "\n__HTTP__%{http_code}", url],
+            capture_output=True, text=True, timeout=max_time + 25,
         )
         out = proc.stdout or ""
     except subprocess.TimeoutExpired:
-        return [], since_id
+        return [], since_id, "timeout"
+    code = ""
+    if "__HTTP__" in out:
+        out, code = out.rsplit("__HTTP__", 1)
+        code = code.strip()
     messages = []
     last = since_id
     for line in out.splitlines():
@@ -143,7 +147,9 @@ def ntfy_poll(since_id, max_time=POLL_TIMEOUT):
         body["_ntfy_id"] = ev.get("id")
         body["_time"] = ev.get("time")
         messages.append(body)
-    return messages, last
+    if code != "200":
+        log("poll http %s: %s" % (code, (out or "")[:200].replace("\n", " ")))
+    return messages, last, code
 
 
 def ntfy_send(payload):
@@ -425,13 +431,20 @@ def main():
     deadline = started + LOOP_SECONDS
     log("listener up: topic=%s run=%s loop=%ss" % (TOPIC, RUN_ID, LOOP_SECONDS))
     write_status(read_status(), commit=True, message="listener: up (%s)" % RUN_ID)
+    ntfy_send({"type": "boot", "run": RUN_ID, "loop": LOOP_SECONDS, "at": now()})
 
     last_hb = now()
     while now() < deadline:
-        messages, since = ntfy_poll(since, max_time=POLL_TIMEOUT)
-        if since != state.get("since"):
+        messages, new_since, code = ntfy_poll(since)
+        if code not in ("200",):
+            time.sleep(20)
+            continue
+        if new_since != since:
+            since = new_since
             state["since"] = since
             save(STATE, state)
+        if not messages:
+            time.sleep(6)
         for msg in messages:
             mid = msg.get("_ntfy_id")
             if not mid or mid in processed:
