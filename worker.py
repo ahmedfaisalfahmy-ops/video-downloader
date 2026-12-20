@@ -198,6 +198,7 @@ def ytdlp_base():
         "yt-dlp", "--no-warnings", "--no-mtime", "--no-progress",
         "--socket-timeout", "20", "--retries", "3", "--fragment-retries", "5",
         "--extractor-retries", "3",
+        "--extractor-args", "youtube:player_client=default,tv,web_safari",
     ]
 
 
@@ -370,7 +371,11 @@ def upload_release(job_id, title, path, page_url):
                 "--title", (title or "فيديو")[:100], "--notes", notes, "--latest=false"],
                timeout=900)
     if proc.returncode != 0:
-        raise RuntimeError((proc.stderr or proc.stdout or "release failed")[-800:])
+        err = (proc.stderr or proc.stdout or "")
+        if "already exists" in err.lower() or "already_exists" in err.lower():
+            log("release %s already exists - reusing it" % tag)
+        else:
+            raise RuntimeError(err[-800:])
     name = urllib.parse.quote(path.name)
     return "https://github.com/%s/releases/download/%s/%s" % (REPO, tag, name)
 
