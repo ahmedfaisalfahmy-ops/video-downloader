@@ -1,7 +1,16 @@
 {
- "heartbeat": 1797802560,
+ "heartbeat": 1797802570,
  "run": "50682513187",
  "jobs": {
+  "yt1797802566": {
+   "id": "yt1797802566",
+   "at": 1797802570,
+   "kind": "info",
+   "state": "working",
+   "started": 1797802570,
+   "url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+   "step": "بنجيب بيانات الفيديو..."
+  },
   "yt1797802477": {
    "id": "yt1797802477",
    "at": 1797802485,
