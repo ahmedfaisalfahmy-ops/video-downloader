@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b2545">
+<title>منزّل الفيديوهات</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="26" height="26"><path d="M11 8.5v15l12-7.5z" fill="#0b2545"/></svg>
+      </span>
+      <div class="brand-txt">
+        <h1>منزّل الفيديوهات</h1>
+        <p>أ. أحمد فيصل فهمي</p>
+      </div>
+    </div>
+    <span id="pill" class="pill pill-idle">بنتأكد من الخدمة…</span>
+  </div>
+</header>
+
+<main class="wrap">
+  <nav class="tabs" role="tablist">
+    <button class="tab is-on" data-tab="get" role="tab">تحميل</button>
+    <button class="tab" data-tab="mine" role="tab">ملفاتي</button>
+  </nav>
+
+  <section id="view-get" class="view">
+    <div class="card">
+      <label class="lbl" for="url">لينك الفيديو</label>
+      <div class="row">
+        <input id="url" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+               placeholder="https://www.youtube.com/watch?v=…" dir="ltr">
+        <button id="btn-info" class="btn btn-gold">معاينة</button>
+      </div>
+      <p class="hint">
+        يوتيوب، فيسبوك، إنستجرام، تيك توك، إكس، فيميو، ساوند كلاود، وأي موقع يدعمه yt-dlp.
+        التحميل بياخد من دقيقة لدقيقتين لأن الملف بيتجهّز على سيرفر جيت هاب.
+      </p>
+    </div>
+
+    <div id="steps" class="card steps is-hidden">
+      <div class="steps-head">
+        <span class="spin" aria-hidden="true"></span>
+        <strong id="steps-title">بنجهّز الطلب…</strong>
+      </div>
+      <p id="steps-sub" class="muted">الخدمة بتستلم الطلب في خلال ثواني، وبعدها بيبدأ الشغل.</p>
+      <div class="timer"><span id="timer">0</span> ثانية</div>
+    </div>
+
+    <div id="preview" class="card is-hidden">
+      <div class="preview">
+        <div class="thumb-box"><img id="p-thumb" alt=""></div>
+        <div class="preview-txt">
+          <h2 id="p-title"></h2>
+          <p id="p-meta" class="muted"></p>
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="lbl">الجودة</span>
+        <div id="qualities" class="chips"></div>
+      </div>
+
+      <div class="field">
+        <label class="switch">
+          <input id="audio" type="checkbox">
+          <span>صوت فقط (MP3)</span>
+        </label>
+      </div>
+
+      <div class="field">
+        <label class="switch">
+          <input id="clip" type="checkbox">
+          <span>جزء بس من الفيديو</span>
+        </label>
+        <div id="clip-box" class="clip is-hidden">
+          <div>
+            <label class="lbl sm" for="start">من (MMSS)</label>
+            <input id="start" class="t4" inputmode="numeric" maxlength="4" placeholder="0000" dir="ltr">
+          </div>
+          <div>
+            <label class="lbl sm" for="end">لـ (MMSS)</label>
+            <input id="end" class="t4" inputmode="numeric" maxlength="4" placeholder="0100" dir="ltr">
+          </div>
+        </div>
+      </div>
+
+      <button id="btn-dl" class="btn btn-gold wide">حمّل الفيديو</button>
+      <p id="p-note" class="hint"></p>
+    </div>
+
+    <div id="result" class="card is-hidden">
+      <h2 class="res-title">تم التحميل</h2>
+      <video id="r-video" controls playsinline preload="metadata"></video>
+      <p id="r-meta" class="muted"></p>
+      <div class="row gap">
+        <a id="r-dl" class="btn btn-navy" download>تنزيل الملف</a>
+        <button id="r-share" class="btn btn-ghost">مشاركة</button>
+        <button id="r-again" class="btn btn-ghost">فيديو تاني</button>
+      </div>
+    </div>
+
+    <div id="err" class="card err is-hidden">
+      <strong id="err-title">حصلت مشكلة</strong>
+      <p id="err-body" class="muted"></p>
+      <button id="err-again" class="btn btn-ghost">جرّب تاني</button>
+    </div>
+  </section>
+
+  <section id="view-mine" class="view is-hidden">
+    <div class="card">
+      <h2 class="res-title">آخر التحميلات</h2>
+      <p class="hint">الملفات محفوظة على جيت هاب، واللينك بيفضل شغال.</p>
+      <div id="history" class="history"></div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p>الصفحة على GitHub Pages، والتحميل بيشتغل على GitHub Actions — مجاني بالكامل.</p>
+  </footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

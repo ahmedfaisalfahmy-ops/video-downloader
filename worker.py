@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+منزّل الفيديوهات — عامل جيت هاب أكشنز.
+
+بيقرا الطلبات من صندوق ntfy، بينفّذها بـ yt-dlp، بيرفع الملف كـ release asset،
+وبيكتب النتيجة في status.json و history.json.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+WORK = ROOT / "work"
+CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+TOPIC = CFG["topic"]
+REPO = os.environ.get("GITHUB_REPOSITORY") or CFG["repo"]
+TOKEN = os.environ.get("GITHUB_TOKEN", "")
+RUN_ID = os.environ.get("GITHUB_RUN_ID", "local")
+NTFY = "https://ntfy.sh"
+
+STATUS = ROOT / "status.json"
+HISTORY = ROOT / "history.json"
+STATE = ROOT / "state.json"
+
+LOOP_SECONDS = int(os.environ.get("VD_LOOP_SECONDS", str(5 * 3600 + 20 * 60)))
+POLL_TIMEOUT = 90
+HEARTBEAT_EVERY = 600
+MAX_JOB_SECONDS = int(os.environ.get("VD_MAX_JOB_SECONDS", "2400"))
+
+
+# ---------------------------------------------------------------- utilities
+def now():
+    return int(time.time())
+
+
+def load(path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def save(path, obj):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+def log(msg):
+    print("[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
+
+
+def git_commit(message):
+    """Commit whatever changed and push, retrying on a rebase conflict."""
+    subprocess.run(["git", "add", "-A"], cwd=ROOT, check=False,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    c = subprocess.run(["git", "commit", "-m", message], cwd=ROOT,
+                       capture_output=True, text=True)
+    if c.returncode != 0:
+        return False
+    for _ in range(4):
+        subprocess.run(["git", "pull", "--rebase", "--autostash", "-q"], cwd=ROOT,
+                       capture_output=True, text=True)
+        p = subprocess.run(["git", "push", "-q"], cwd=ROOT, capture_output=True, text=True)
+        if p.returncode == 0:
+            return True
+        log("push failed: %s" % (p.stderr or "").strip()[:200])
+        time.sleep(4)
+    return False
+
+
+# ---------------------------------------------------------------- status
+def read_status():
+    st = load(STATUS, {})
+    st.setdefault("jobs", {})
+    return st
+
+
+def write_status(st, commit=False, message=None):
+    st["heartbeat"] = now()
+    st["run"] = RUN_ID
+    # prune: keep 40 newest jobs and drop finished ones older than 12h
+    jobs = st.get("jobs", {})
+    items = sorted(jobs.items(), key=lambda kv: kv[1].get("at", 0), reverse=True)[:40]
+    keep = {}
+    for k, v in items:
+        if v.get("state") in ("done", "error") and now() - v.get("at", 0) > 12 * 3600:
+            continue
+        keep[k] = v
+    st["jobs"] = keep
+    save(STATUS, st)
+    if commit:
+        git_commit(message or "status: update")
+
+
+def set_job(job_id, **fields):
+    st = read_status()
+    job = st["jobs"].get(job_id, {"id": job_id, "at": now()})
+    job.update(fields)
+    st["jobs"][job_id] = job
+    write_status(st)
+    return job
+
+
+# ---------------------------------------------------------------- ntfy
+def ntfy_poll(since_id, max_time=POLL_TIMEOUT):
+    """Stream new messages for up to max_time seconds; returns (messages, last_id)."""
+    url = "%s/%s/json?since=%s" % (NTFY, urllib.parse.quote(TOPIC), urllib.parse.quote(str(since_id)))
+    try:
+        proc = subprocess.run(
+            ["curl", "-sN", "--max-time", str(max_time), url],
+            capture_output=True, text=True, timeout=max_time + 20,
+        )
+        out = proc.stdout or ""
+    except subprocess.TimeoutExpired:
+        return [], since_id
+    messages = []
+    last = since_id
+    for line in out.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except Exception:
+            continue
+        if ev.get("event") != "message":
+            continue
+        last = ev.get("id") or last
+        try:
+            body = json.loads(ev.get("message") or "")
+        except Exception:
+            continue
+        body["_ntfy_id"] = ev.get("id")
+        body["_time"] = ev.get("time")
+        messages.append(body)
+    return messages, last
+
+
+def ntfy_send(payload):
+    try:
+        req = urllib.request.Request(
+            "%s/%s" % (NTFY, urllib.parse.quote(TOPIC + "-out")),
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+        )
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as exc:  # publishing is a nice-to-have, never fatal
+        log("ntfy send failed: %s" % exc)
+
+
+# ---------------------------------------------------------------- yt-dlp
+ARABIC_ERRORS = [
+    (r"Sign in to confirm|bot|not a bot", "الموقع طلب تسجيل دخول من سيرفر جيت هاب، فمش عارف يجيبه. جرّب منصة تانية أو لينك تاني."),
+    (r"Private video|This video is private|login required|requires authentication", "الفيديو خاص أو محتاج تسجيل دخول."),
+    (r"Unsupported URL|is not a valid URL|No suitable", "اللينك ده مش مدعوم."),
+    (r"Video unavailable|This video is not available|has been removed", "الفيديو مش متاح (متمسوح أو محجوب)."),
+    (r"HTTP Error 404|Not Found", "اللينك مش موجود (404)."),
+    (r"HTTP Error 403|Forbidden", "الموقع رافض الطلب (403)."),
+    (r"timed out|Timeout|Read timed out", "الموقع اتأخر في الرد، جرّب تاني."),
+    (r"No space left|Disk quota", "مساحة السيرفر خلصت."),
+    (r"Requested format is not available", "الجودة اللي اخترتها مش متاحة للفيديو ده، جرّب جودة تانية."),
+]
+
+
+def arabic_error(text):
+    low = text or ""
+    for pattern, message in ARABIC_ERRORS:
+        if re.search(pattern, low, re.I):
+            return message
+    return "حصل خطأ وأحنا بنحمّل الفيديو."
+
+
+def run(cmd, timeout, cwd=None):
+    log("run: %s" % " ".join(cmd[:8]))
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+
+
+def ytdlp_base():
+    return [
+        "yt-dlp", "--no-warnings", "--no-mtime", "--no-progress",
+        "--socket-timeout", "20", "--retries", "3", "--fragment-retries", "5",
+        "--extractor-retries", "3",
+    ]
+
+
+def probe(url):
+    cmd = ytdlp_base() + ["-J", "--flat-playlist", url]
+    proc = run(cmd, timeout=240)
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout or "yt-dlp failed")[-1200:])
+    return json.loads(proc.stdout)
+
+
+def info_payload(data):
+    if data.get("_type") == "playlist" or data.get("entries") is not None:
+        entries = [e for e in (data.get("entries") or []) if e]
+        return {
+            "kind": "playlist",
+            "title": data.get("title") or "قائمة تشغيل",
+            "uploader": data.get("uploader") or data.get("channel") or "",
+            "count": len(entries),
+            "thumb": data.get("thumbnail") or "",
+            "duration": sum(e.get("duration") or 0 for e in entries[:50]),
+            "formats": [],
+        }
+    formats = []
+    seen = set()
+    for f in data.get("formats") or []:
+        if f.get("vcodec") in (None, "none") and f.get("acodec") in (None, "none"):
+            continue
+        h = f.get("height")
+        if not h or f.get("vcodec") in (None, "none"):
+            continue
+        if h in seen:
+            continue
+        seen.add(h)
+        size = f.get("filesize") or f.get("filesize_approx") or 0
+        formats.append({"h": h, "ext": f.get("ext") or "", "size": int(size or 0)})
+    formats.sort(key=lambda x: -x["h"])
+    return {
+        "kind": "video",
+        "title": data.get("title") or "",
+        "uploader": data.get("uploader") or data.get("channel") or "",
+        "duration": data.get("duration") or 0,
+        "thumb": data.get("thumbnail") or "",
+        "formats": formats[:10],
+        "extractor": data.get("extractor_key") or "",
+    }
+
+
+def pick_output(outdir):
+    files = [p for p in outdir.rglob("*") if p.is_file() and p.suffix.lower() in
+             (".mp4", ".mkv", ".webm", ".mp3", ".m4a", ".mov", ".opus", ".ogg")]
+    if not files:
+        return None
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return files[0]
+
+
+def clean_time(value):
+    digits = re.sub(r"\D", "", value or "")
+    if len(digits) != 4:
+        return None
+    mm, ss = int(digits[:2]), int(digits[2:])
+    if ss > 59:
+        return None
+    return "%02d:%02d" % (mm, ss)
+
+
+def download(job, job_dir):
+    url = job["url"]
+    audio = bool(job.get("audio"))
+    quality = str(job.get("quality") or "best")
+    start = clean_time(job.get("start"))
+    end = clean_time(job.get("end"))
+    playlist = bool(job.get("playlist"))
+
+    cmd = ytdlp_base() + ["-o", str(job_dir / "%(title).80s.%(ext)s"), "--restrict-filenames"]
+    if playlist:
+        cmd += ["--yes-playlist", "--playlist-end", "20"]
+    else:
+        cmd += ["--no-playlist"]
+
+    if audio:
+        cmd += ["-x", "--audio-format", "mp3", "--audio-quality", "0"]
+    else:
+        if quality == "best" or not quality.isdigit():
+            cmd += ["-f", "bv*+ba/b", "-S", "res:2160,vcodec:h264"]
+        else:
+            h = int(quality)
+            cmd += ["-f", "bv*[height<=%d]+ba/b[height<=%d]/b" % (h, h), "-S", "vcodec:h264"]
+        cmd += ["--merge-output-format", "mp4", "--remux-video", "mp4"]
+
+    if start and end:
+        cmd += ["--download-sections", "*%s-%s" % (start, end), "--force-keyframes-at-cuts"]
+
+    cmd.append(url)
+    proc = run(cmd, timeout=MAX_JOB_SECONDS)
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout or "yt-dlp failed")[-1500:])
+
+    out = pick_output(job_dir)
+    if out is None:
+        raise RuntimeError("no output file")
+    if playlist:
+        archive = shutil.make_archive(str(job_dir / "playlist"), "zip", root_dir=job_dir)
+        out = Path(archive)
+    return out
+
+
+def upload_release(job_id, title, path, page_url):
+    tag = "job-%s" % job_id
+    notes = "منزّل الفيديوهات\n%s" % page_url
+    proc = run(["gh", "release", "create", tag, str(path),
+                "--title", (title or "فيديو")[:100], "--notes", notes, "--latest=false"],
+               timeout=900)
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout or "release failed")[-800:])
+    name = urllib.parse.quote(path.name)
+    return "https://github.com/%s/releases/download/%s/%s" % (REPO, tag, name)
+
+
+def prune_releases():
+    """Keep the 60 newest releases, drop anything older than 7 days."""
+    proc = run(["gh", "release", "list", "--limit", "200", "--json", "tagName,createdAt"],
+               timeout=180)
+    if proc.returncode != 0:
+        return
+    try:
+        items = json.loads(proc.stdout)
+    except Exception:
+        return
+    items.sort(key=lambda x: x.get("createdAt") or "", reverse=True)
+    cutoff = now() - 7 * 24 * 3600
+    for i, item in enumerate(items):
+        tag = item.get("tagName") or ""
+        if not tag.startswith("job-"):
+            continue
+        created = item.get("createdAt") or ""
+        try:
+            ts = time.mktime(time.strptime(created[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+        except Exception:
+            ts = now()
+        if i >= 60 or ts < cutoff:
+            run(["gh", "release", "delete", tag, "--yes", "--cleanup-tag"], timeout=120)
+
+
+def record_history(entry):
+    hist = load(HISTORY, {"items": []})
+    items = hist.get("items") or []
+    items = [i for i in items if i.get("id") != entry.get("id")]
+    items.insert(0, entry)
+    hist["items"] = items[:200]
+    save(HISTORY, hist)
+
+
+# ---------------------------------------------------------------- jobs
+def handle(job, deadline):
+    job_id = str(job.get("id") or uuid.uuid4().hex)[:40]
+    kind = job.get("kind")
+    url = (job.get("url") or "").strip()
+    if not re.match(r"^https?://[^\s/]+\.[^\s]+", url):
+        set_job(job_id, kind=kind, state="error", error="اللينك مش صحيح.", at=now())
+        return
+
+    set_job(job_id, kind=kind, state="working", at=now(), started=now(), url=url,
+            step="بنجيب بيانات الفيديو..." if kind == "info" else "بنحمّل الفيديو...")
+    write_status(read_status(), commit=True, message="job %s: %s started" % (job_id[:8], kind))
+    ntfy_send({"type": "state", "job": job_id, "state": "working"})
+
+    if kind == "info":
+        try:
+            payload = info_payload(probe(url))
+            set_job(job_id, state="done", at=now(), ended=now(), **payload)
+            write_status(read_status(), commit=True, message="job %s: info ready" % job_id[:8])
+            ntfy_send({"type": "info", "job": job_id})
+        except Exception as exc:
+            log("info failed: %s" % exc)
+            set_job(job_id, state="error", at=now(), ended=now(),
+                    error=arabic_error(str(exc)))
+            write_status(read_status(), commit=True, message="job %s: info failed" % job_id[:8])
+        return
+
+    job_dir = WORK / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    started = now()
+    try:
+        set_job(job_id, step="بنحمّل الفيديو...", quality=job.get("quality"),
+                audio=bool(job.get("audio")), start=job.get("start"), end=job.get("end"))
+        write_status(read_status())
+        path = download(job, job_dir)
+        size = path.stat().st_size
+        set_job(job_id, step="بنرفع الملف...")
+        write_status(read_status(), commit=True, message="job %s: uploading" % job_id[:8])
+        link = upload_release(job_id, job.get("title") or path.stem, path, url)
+        took = now() - started
+        title = job.get("title") or path.stem
+        set_job(job_id, state="done", at=now(), ended=now(), title=title,
+                file={"name": path.name, "size": size, "url": link}, took=took,
+                step="", thumb=job.get("thumb") or "")
+        write_status(read_status(), commit=True, message="job %s: done (%d KB)" % (job_id[:8], size // 1024))
+        record_history({
+            "id": job_id, "title": title, "page": url, "thumb": job.get("thumb") or "",
+            "size": size, "url": link, "name": path.name, "took": took,
+            "quality": job.get("quality") or "best", "audio": bool(job.get("audio")),
+            "at": now(),
+        })
+        git_commit("history: %s" % title[:60])
+        ntfy_send({"type": "done", "job": job_id, "url": link})
+        prune_releases()
+    except subprocess.TimeoutExpired:
+        set_job(job_id, state="error", at=now(), ended=now(),
+                error="التحميل خد وقت أطول من المسموح. جرّب مقطع أقصر.")
+        write_status(read_status(), commit=True, message="job %s: timeout" % job_id[:8])
+    except Exception as exc:
+        log("download failed: %s" % exc)
+        set_job(job_id, state="error", at=now(), ended=now(), error=arabic_error(str(exc)))
+        write_status(read_status(), commit=True, message="job %s: failed" % job_id[:8])
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)
+
+
+def main():
+    WORK.mkdir(exist_ok=True)
+    state = load(STATE, {"since": "all", "processed": []})
+    processed = set(state.get("processed") or [])
+    since = state.get("since") or "all"
+
+    st = read_status()
+    if st.get("heartbeat") and now() - st["heartbeat"] < 600 and st.get("run") != RUN_ID:
+        log("another listener is alive (heartbeat %ss ago) - exiting" % (now() - st["heartbeat"]))
+        return
+
+    started = now()
+    deadline = started + LOOP_SECONDS
+    log("listener up: topic=%s run=%s loop=%ss" % (TOPIC, RUN_ID, LOOP_SECONDS))
+    write_status(read_status(), commit=True, message="listener: up (%s)" % RUN_ID)
+
+    last_hb = now()
+    while now() < deadline:
+        messages, since = ntfy_poll(since, max_time=POLL_TIMEOUT)
+        if since != state.get("since"):
+            state["since"] = since
+            save(STATE, state)
+        for msg in messages:
+            mid = msg.get("_ntfy_id")
+            if not mid or mid in processed:
+                continue
+            if deadline - now() < 25 * 60:
+                log("not enough time left for another job - leaving it for the next listener")
+                return
+            log("job %s: %s %s" % (mid, msg.get("kind"), msg.get("url")))
+            try:
+                handle(msg, deadline)
+            except Exception as exc:
+                log("job crashed: %s" % exc)
+            processed.add(mid)
+            state["processed"] = list(processed)[-500:]
+            state["since"] = since
+            save(STATE, state)
+            git_commit("state: processed %s" % mid)
+        if now() - last_hb >= HEARTBEAT_EVERY:
+            write_status(read_status(), commit=True, message="listener: heartbeat")
+            last_hb = now()
+
+    log("loop finished, handing over")
+
+
+if __name__ == "__main__":
+    main()
