@@ -3,5 +3,7 @@
   "topic": "vdl-e9a79e87dfaa743e",
   "out_topic": "vdl-e9a79e87dfaa743e-out",
   "pages": "https://ahmedfaisalfahmy-ops.github.io/video-downloader/",
-  "version": 1
+  "version": 1,
+  "in_url": "https://ntfy.envs.net/vdl-e9a79e87dfaa743e",
+  "out_url": "https://ntfy.sh/vdl-e9a79e87dfaa743e-out"
 }

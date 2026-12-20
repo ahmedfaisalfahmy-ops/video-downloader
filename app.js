@@ -85,7 +85,7 @@
 
   function pollEvents() {
     if (!cfg) return;
-    var url = "https://ntfy.sh/" + cfg.out_topic + "/json?poll=1&since=" + (lastId || "45m");
+    var url = cfg.out_url + "/json?poll=1&since=" + (lastId || "45m");
     fetch(url, { cache: "no-store" })
       .then(function (r) { return r.text(); })
       .then(function (txt) {
@@ -135,12 +135,16 @@
   /* ---------------------------------------------------------------- submit */
   function submit(kind, extra) {
     var payload = Object.assign({ id: newId(), kind: kind, at: Date.now() }, extra || {});
-    return fetch("https://ntfy.sh/" + cfg.topic, {
-      method: "POST",
-      body: JSON.stringify(payload),
-      headers: { "Content-Type": "text/plain" }
-    }).then(function (res) {
-      if (!res.ok) throw new Error("publish " + res.status);
+    var send = function (base, mode) {
+      var url = base + "?message=" + encodeURIComponent(JSON.stringify(payload));
+      return fetch(url, { mode: mode || "cors" }).then(function (res) {
+        if (mode !== "no-cors" && !res.ok) throw new Error("publish " + res.status);
+        return true;
+      });
+    };
+    return send(cfg.in_url).catch(function () {
+      return send("https://ntfy.sh/" + cfg.topic, "no-cors");
+    }).then(function () {
       current = { kind: kind, id: payload.id, startedAt: Date.now(), payload: payload };
       try { localStorage.setItem("vdl_job", JSON.stringify(current)); } catch (e) {}
       startTimer();

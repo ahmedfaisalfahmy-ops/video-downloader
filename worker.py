@@ -26,6 +26,8 @@ REPO = os.environ.get("GITHUB_REPOSITORY") or CFG["repo"]
 TOKEN = os.environ.get("GITHUB_TOKEN", "")
 RUN_ID = os.environ.get("GITHUB_RUN_ID", "local")
 NTFY = "https://ntfy.sh"
+IN_URL = CFG.get("in_url") or (NTFY + "/" + TOPIC)
+OUT_URL = CFG.get("out_url") or (NTFY + "/" + TOPIC + "-out")
 
 STATUS = ROOT / "status.json"
 HISTORY = ROOT / "history.json"
@@ -114,7 +116,7 @@ def set_job(job_id, **fields):
 # ---------------------------------------------------------------- ntfy
 def ntfy_poll(since_id, max_time=POLL_TIMEOUT):
     """Fetch new messages; returns (messages, last_id, http_code)."""
-    url = "%s/%s/json?poll=1&since=%s" % (NTFY, urllib.parse.quote(TOPIC), urllib.parse.quote(str(since_id)))
+    url = "%s/json?poll=1&since=%s" % (IN_URL.rstrip("/"), urllib.parse.quote(str(since_id)))
     try:
         proc = subprocess.run(
             ["curl", "-s", "--max-time", str(max_time), "-w", "\n__HTTP__%{http_code}", url],
@@ -155,7 +157,7 @@ def ntfy_poll(since_id, max_time=POLL_TIMEOUT):
 def ntfy_send(payload):
     try:
         req = urllib.request.Request(
-            "%s/%s" % (NTFY, urllib.parse.quote(TOPIC + "-out")),
+            OUT_URL,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers={"Content-Type": "text/plain; charset=utf-8"},
         )
