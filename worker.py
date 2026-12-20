@@ -439,7 +439,7 @@ def main():
     since = state.get("since") or "all"
 
     st = read_status()
-    if st.get("heartbeat") and now() - st["heartbeat"] < 600 and st.get("run") != RUN_ID:
+    if st.get("heartbeat") and now() - st["heartbeat"] < 90 and st.get("run") != RUN_ID:
         log("another listener is alive (heartbeat %ss ago) - exiting" % (now() - st["heartbeat"]))
         return
 
