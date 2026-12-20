@@ -253,6 +253,55 @@ def pick_output(outdir):
     return files[0]
 
 
+def safe_name(title, fallback):
+    name = re.sub(r"[^\w\s\-().\[\]]+", " ", title or "", flags=re.UNICODE)
+    name = re.sub(r"\s+", " ", name).strip(" .-_")
+    name = name[:70].strip(" .-_")
+    return name or fallback
+
+
+def probe_codecs(path):
+    proc = run(["ffprobe", "-v", "error", "-show_entries",
+                "stream=codec_name,codec_type", "-show_entries", "format=duration",
+                "-of", "json", str(path)], timeout=120)
+    if proc.returncode != 0:
+        return {}
+    try:
+        data = json.loads(proc.stdout or "{}")
+    except Exception:
+        return {}
+    out = {"duration": 0.0, "video": "", "audio": ""}
+    try:
+        out["duration"] = float((data.get("format") or {}).get("duration") or 0)
+    except Exception:
+        pass
+    for st in data.get("streams") or []:
+        kind = st.get("codec_type")
+        if kind in ("video", "audio") and not out.get(kind):
+            out[kind] = st.get("codec_name") or ""
+    return out
+
+
+def ensure_h264(path, job_dir):
+    """WhatsApp and older phones refuse vp9-in-mp4, so convert when needed."""
+    meta = probe_codecs(path)
+    video = meta.get("video") or ""
+    if not video or video == "h264":
+        return path
+    if meta.get("duration", 0) > 1200:
+        log("skipping transcode: %ss is too long" % int(meta["duration"]))
+        return path
+    out = job_dir / (path.stem + "-h264.mp4")
+    proc = run(["ffmpeg", "-y", "-i", str(path), "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                "-movflags", "+faststart", str(out)], timeout=1800)
+    if proc.returncode == 0 and out.exists():
+        path.unlink(missing_ok=True)
+        return out
+    log("transcode failed: %s" % (proc.stderr or "")[-400:])
+    return path
+
+
 def clean_time(value):
     digits = re.sub(r"\D", "", value or "")
     if len(digits) != 4:
@@ -271,7 +320,7 @@ def download(job, job_dir):
     end = clean_time(job.get("end"))
     playlist = bool(job.get("playlist"))
 
-    cmd = ytdlp_base() + ["-o", str(job_dir / "%(title).80s.%(ext)s"), "--restrict-filenames"]
+    cmd = ytdlp_base() + ["-o", str(job_dir / "%(title).60s.%(ext)s")]
     if playlist:
         cmd += ["--yes-playlist", "--playlist-end", "20"]
     else:
@@ -298,6 +347,8 @@ def download(job, job_dir):
     out = pick_output(job_dir)
     if out is None:
         raise RuntimeError("no output file")
+    if not audio and not playlist:
+        out = ensure_h264(out, job_dir)
     if playlist:
         archive = shutil.make_archive(str(job_dir / "playlist"), "zip", root_dir=job_dir)
         out = Path(archive)
@@ -305,6 +356,12 @@ def download(job, job_dir):
 
 
 def upload_release(job_id, title, path, page_url):
+    wanted = safe_name(title, "video-%s" % job_id[:8]) + path.suffix
+    if path.name != wanted:
+        try:
+            path = path.rename(path.with_name(wanted))
+        except Exception:
+            pass
     tag = "job-%s" % job_id
     notes = "منزّل الفيديوهات\n%s" % page_url
     proc = run(["gh", "release", "create", tag, str(path),
