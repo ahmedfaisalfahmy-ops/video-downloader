@@ -1,5 +1,5 @@
 {
- "heartbeat": 1797801686,
+ "heartbeat": 1797801688,
  "run": "50681346259",
  "jobs": {
   "d1797801683": {
@@ -9,7 +9,11 @@
    "state": "working",
    "started": 1797801686,
    "url": "https://www.facebook.com/reel/1586953046265419/",
-   "step": "بنحمّل الفيديو..."
+   "step": "بنرفع الملف...",
+   "quality": "720",
+   "audio": false,
+   "start": null,
+   "end": null
   },
   "i1797801626": {
    "id": "i1797801626",
