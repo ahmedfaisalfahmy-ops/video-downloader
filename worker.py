@@ -256,7 +256,7 @@ def pick_output(outdir):
 def safe_name(title, fallback):
     name = re.sub(r"[^\w\s\-().\[\]]+", " ", title or "", flags=re.UNICODE)
     name = re.sub(r"\s+", " ", name).strip(" .-_")
-    name = name[:70].strip(" .-_")
+    name = name[:48].strip(" .-_")
     return name or fallback
 
 
@@ -349,6 +349,12 @@ def download(job, job_dir):
         raise RuntimeError("no output file")
     if not audio and not playlist:
         out = ensure_h264(out, job_dir)
+        wanted = safe_name(job.get("title") or "", "video") + out.suffix
+        try:
+            if out.name != wanted:
+                out = out.rename(out.with_name(wanted))
+        except Exception:
+            pass
     if playlist:
         archive = shutil.make_archive(str(job_dir / "playlist"), "zip", root_dir=job_dir)
         out = Path(archive)
@@ -356,12 +362,6 @@ def download(job, job_dir):
 
 
 def upload_release(job_id, title, path, page_url):
-    wanted = safe_name(title, "video-%s" % job_id[:8]) + path.suffix
-    if path.name != wanted:
-        try:
-            path = path.rename(path.with_name(wanted))
-        except Exception:
-            pass
     tag = "job-%s" % job_id
     notes = "منزّل الفيديوهات\n%s" % page_url
     proc = run(["gh", "release", "create", tag, str(path),
