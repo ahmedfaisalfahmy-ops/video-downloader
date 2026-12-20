@@ -33,7 +33,7 @@ STATE = ROOT / "state.json"
 
 LOOP_SECONDS = int(os.environ.get("VD_LOOP_SECONDS", str(5 * 3600 + 20 * 60)))
 POLL_TIMEOUT = 20
-HEARTBEAT_EVERY = 600
+HEARTBEAT_EVERY = 300
 MAX_JOB_SECONDS = int(os.environ.get("VD_MAX_JOB_SECONDS", "2400"))
 
 
@@ -356,25 +356,32 @@ def handle(job, deadline):
     kind = job.get("kind")
     url = (job.get("url") or "").strip()
     if not re.match(r"^https?://[^\s/]+\.[^\s]+", url):
-        set_job(job_id, kind=kind, state="error", error="اللينك مش صحيح.", at=now())
+        set_job(job_id, kind=kind, state="error", at=now(), ended=now(),
+                error="اللينك مش صحيح.")
+        write_status(read_status(), commit=True, message="job %s: bad url" % job_id[:8])
+        ntfy_send({"type": "job", "job": job_id, "kind": kind, "state": "error",
+                   "error": "اللينك مش صحيح."})
         return
 
-    set_job(job_id, kind=kind, state="working", at=now(), started=now(), url=url,
-            step="بنجيب بيانات الفيديو..." if kind == "info" else "بنحمّل الفيديو...")
+    step = "بنجيب بيانات الفيديو..." if kind == "info" else "بنحمّل الفيديو..."
+    set_job(job_id, kind=kind, state="working", at=now(), started=now(), url=url, step=step)
     write_status(read_status(), commit=True, message="job %s: %s started" % (job_id[:8], kind))
-    ntfy_send({"type": "state", "job": job_id, "state": "working"})
+    ntfy_send({"type": "job", "job": job_id, "kind": kind, "state": "working", "step": step})
 
     if kind == "info":
         try:
             payload = info_payload(probe(url))
             set_job(job_id, state="done", at=now(), ended=now(), **payload)
             write_status(read_status(), commit=True, message="job %s: info ready" % job_id[:8])
-            ntfy_send({"type": "info", "job": job_id})
+            ntfy_send({"type": "job", "job": job_id, "kind": "info", "state": "done",
+                       "data": payload})
         except Exception as exc:
             log("info failed: %s" % exc)
-            set_job(job_id, state="error", at=now(), ended=now(),
-                    error=arabic_error(str(exc)))
+            message = arabic_error(str(exc))
+            set_job(job_id, state="error", at=now(), ended=now(), error=message)
             write_status(read_status(), commit=True, message="job %s: info failed" % job_id[:8])
+            ntfy_send({"type": "job", "job": job_id, "kind": "info", "state": "error",
+                       "error": message})
         return
 
     job_dir = WORK / job_id
@@ -384,10 +391,14 @@ def handle(job, deadline):
         set_job(job_id, step="بنحمّل الفيديو...", quality=job.get("quality"),
                 audio=bool(job.get("audio")), start=job.get("start"), end=job.get("end"))
         write_status(read_status())
+        ntfy_send({"type": "job", "job": job_id, "kind": "dl", "state": "working",
+                   "step": "بنحمّل الفيديو..."})
         path = download(job, job_dir)
         size = path.stat().st_size
         set_job(job_id, step="بنرفع الملف...")
         write_status(read_status(), commit=True, message="job %s: uploading" % job_id[:8])
+        ntfy_send({"type": "job", "job": job_id, "kind": "dl", "state": "working",
+                   "step": "بنرفع الملف..."})
         link = upload_release(job_id, job.get("title") or path.stem, path, url)
         took = now() - started
         title = job.get("title") or path.stem
@@ -402,16 +413,21 @@ def handle(job, deadline):
             "at": now(),
         })
         git_commit("history: %s" % title[:60])
-        ntfy_send({"type": "done", "job": job_id, "url": link})
+        ntfy_send({"type": "job", "job": job_id, "kind": "dl", "state": "done",
+                   "title": title, "took": took, "thumb": job.get("thumb") or "",
+                   "file": {"name": path.name, "size": size, "url": link}})
         prune_releases()
     except subprocess.TimeoutExpired:
-        set_job(job_id, state="error", at=now(), ended=now(),
-                error="التحميل خد وقت أطول من المسموح. جرّب مقطع أقصر.")
+        message = "التحميل خد وقت أطول من المسموح. جرّب مقطع أقصر."
+        set_job(job_id, state="error", at=now(), ended=now(), error=message)
         write_status(read_status(), commit=True, message="job %s: timeout" % job_id[:8])
+        ntfy_send({"type": "job", "job": job_id, "kind": "dl", "state": "error", "error": message})
     except Exception as exc:
         log("download failed: %s" % exc)
-        set_job(job_id, state="error", at=now(), ended=now(), error=arabic_error(str(exc)))
+        message = arabic_error(str(exc))
+        set_job(job_id, state="error", at=now(), ended=now(), error=message)
         write_status(read_status(), commit=True, message="job %s: failed" % job_id[:8])
+        ntfy_send({"type": "job", "job": job_id, "kind": "dl", "state": "error", "error": message})
     finally:
         shutil.rmtree(job_dir, ignore_errors=True)
 
@@ -464,6 +480,7 @@ def main():
             git_commit("state: processed %s" % mid)
         if now() - last_hb >= HEARTBEAT_EVERY:
             write_status(read_status(), commit=True, message="listener: heartbeat")
+            ntfy_send({"type": "hb", "run": RUN_ID, "at": now()})
             last_hb = now()
 
     log("loop finished, handing over")

@@ -4,11 +4,12 @@
 
   var cfg = null;
   var current = null;      // {kind, id, startedAt, payload}
+  var lastId = null;       // آخر رسالة اتقرأت من قناة النتايج
   var pollTimer = null;
   var tickTimer = null;
   var info = null;         // نتيجة المعاينة
   var quality = "best";
-  var serviceUp = false;
+  var lastHb = 0;
 
   var $ = function (id) { return document.getElementById(id); };
   var RAW = function (file) {
@@ -47,46 +48,88 @@
     $("err-title").textContent = title;
     $("err-body").textContent = body || "";
     show("err");
-    stopPolling();
+    current = null;
+    try { localStorage.removeItem("vdl_job"); } catch (e) {}
+    stopTimer();
+    scheduleEvents(45000);
   }
-  function startTimer(label) {
+  function startTimer() {
     $("timer").textContent = "0";
     stopTimer();
     tickTimer = setInterval(function () {
       if (!current) return;
       var s = Math.round((Date.now() - current.startedAt) / 1000);
       $("timer").textContent = String(s);
-      if (s === 25) {
-        $("steps-sub").textContent = "لسه بنجهّز، التحميل بياخد من دقيقة لدقيقتين.";
-      }
+      if (s === 25) $("steps-sub").textContent = "لسه بنجهّز، التحميل بياخد من دقيقة لدقيقتين.";
     }, 1000);
   }
   function stopTimer() { if (tickTimer) { clearInterval(tickTimer); tickTimer = null; } }
   function stopPolling() { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } }
 
-  /* ---------------------------------------------------------------- service */
-  function checkService() {
-    return fetch(RAW("status.json") + "?t=" + Date.now(), { cache: "no-store" })
-      .then(function (r) { return r.json(); })
-      .then(function (st) {
-        var age = Math.floor(Date.now() / 1000) - (st.heartbeat || 0);
-        serviceUp = age < 900;
-        var pill = $("pill");
-        if (serviceUp) {
-          pill.className = "pill pill-ok";
-          pill.textContent = "الخدمة شغالة";
-        } else {
-          pill.className = "pill pill-warn";
-          pill.textContent = "الخدمة واقفة مؤقتًا";
-        }
-        return st;
+  /* ---------------------------------------------------------------- events */
+  function setPill(up) {
+    var pill = $("pill");
+    if (up) {
+      pill.className = "pill pill-ok";
+      pill.textContent = "الخدمة شغالة";
+    } else {
+      pill.className = "pill pill-warn";
+      pill.textContent = "الخدمة واقفة مؤقتًا";
+    }
+  }
+
+  function scheduleEvents(ms) {
+    stopPolling();
+    pollTimer = setTimeout(pollEvents, ms);
+  }
+
+  function pollEvents() {
+    if (!cfg) return;
+    var url = "https://ntfy.sh/" + cfg.out_topic + "/json?poll=1&since=" + (lastId || "45m");
+    fetch(url, { cache: "no-store" })
+      .then(function (r) { return r.text(); })
+      .then(function (txt) {
+        var got = false;
+        (txt || "").split("\n").forEach(function (line) {
+          if (!line.trim()) return;
+          var ev;
+          try { ev = JSON.parse(line); } catch (e) { return; }
+          if (ev.event !== "message") return;
+          lastId = ev.id || lastId;
+          got = true;
+          var body;
+          try { body = JSON.parse(ev.message); } catch (e) { return; }
+          handleEvent(body);
+        });
+        if (got && lastHb && Date.now() - lastHb < 900000) setPill(true);
+        scheduleEvents(current ? 3000 : 45000);
       })
-      .catch(function () {
-        var pill = $("pill");
-        pill.className = "pill pill-warn";
-        pill.textContent = "مش قادر أتأكد من الخدمة";
-        return null;
-      });
+      .catch(function () { scheduleEvents(current ? 5000 : 60000); });
+  }
+
+  function handleEvent(ev) {
+    if (!ev || !ev.type) return;
+    if (ev.type === "hb" || ev.type === "boot") {
+      lastHb = Date.now();
+      setPill(true);
+      return;
+    }
+    if (ev.type !== "job" || !current || ev.job !== current.id) return;
+
+    if (ev.state === "working") {
+      $("steps-title").textContent = ev.kind === "info" ? "بنجيب بيانات الفيديو…" : "بنحمّل الفيديو…";
+      if (ev.step) $("steps-sub").textContent = ev.step;
+      return;
+    }
+    if (ev.state === "done") {
+      stopTimer();
+      if (ev.kind === "info") onInfo(ev.data || {});
+      else onDone(ev);
+      return;
+    }
+    if (ev.state === "error") {
+      err("مش عارف أكمّل", ev.error || "حصل خطأ غير معروف.");
+    }
   }
 
   /* ---------------------------------------------------------------- submit */
@@ -101,51 +144,9 @@
       current = { kind: kind, id: payload.id, startedAt: Date.now(), payload: payload };
       try { localStorage.setItem("vdl_job", JSON.stringify(current)); } catch (e) {}
       startTimer();
-      poll();
+      scheduleEvents(1500);
       return payload;
     });
-  }
-
-  function poll() {
-    if (!current) return;
-    stopPolling();
-    fetch(RAW("status.json") + "?t=" + Date.now(), { cache: "no-store" })
-      .then(function (r) { return r.json(); })
-      .then(function (st) {
-        var job = (st.jobs || {})[current.id];
-        var age = Math.floor(Date.now() / 1000) - (st.heartbeat || 0);
-        serviceUp = age < 900;
-        if (!job) {
-          if (Date.now() - current.startedAt > 240000) {
-            err("الخدمة مش مستجيبة دلوقتي",
-              "الطلب اتسجل بس الخدمة مش شغالة. جرّب تاني بعد شوية، والطلب هيتنفذ أول ما ترجع.");
-            return;
-          }
-          pollTimer = setTimeout(poll, 3000);
-          return;
-        }
-        if (job.state === "working") {
-          $("steps-title").textContent = current.kind === "info"
-            ? "بنجيب بيانات الفيديو…" : "بنحمّل الفيديو…";
-          $("steps-sub").textContent = job.step || "شغالين عليه.";
-          pollTimer = setTimeout(poll, 3000);
-          return;
-        }
-        if (job.state === "done") {
-          stopTimer();
-          if (current.kind === "info") onInfo(job);
-          else onDone(job);
-          return;
-        }
-        if (job.state === "error") {
-          err("مش عارف أكمّل", job.error || "حصل خطأ غير معروف.");
-          return;
-        }
-        pollTimer = setTimeout(poll, 3000);
-      })
-      .catch(function () {
-        pollTimer = setTimeout(poll, 4000);
-      });
   }
 
   /* ---------------------------------------------------------------- views */
@@ -155,6 +156,7 @@
     try { localStorage.removeItem("vdl_job"); } catch (e) {}
     only("preview");
 
+    $("p-thumb").style.display = "";
     $("p-thumb").src = job.thumb || "";
     $("p-thumb").onerror = function () { this.style.display = "none"; };
     $("p-title").textContent = job.title || "فيديو";
@@ -167,14 +169,14 @@
     var box = $("qualities");
     box.innerHTML = "";
     var list = [{ h: "best", label: "أعلى جودة" }];
-    (job.formats || []).forEach(function (f) {
-      list.push({ h: String(f.h), label: f.h + "p" });
-    });
+    (job.formats || []).forEach(function (f) { list.push({ h: String(f.h), label: f.h + "p" }); });
+    quality = "best";
     list.forEach(function (q) {
       var b = document.createElement("button");
       b.className = "chip" + (q.h === quality ? " is-on" : "");
       b.textContent = q.label;
       b.dataset.q = q.h;
+      b.disabled = $("audio").checked;
       b.onclick = function () {
         quality = q.h;
         Array.prototype.forEach.call(box.children, function (c) {
@@ -194,19 +196,19 @@
     }
   }
 
-  function onDone(job) {
+  function onDone(ev) {
     current = null;
     try { localStorage.removeItem("vdl_job"); } catch (e) {}
     only("result");
-    var file = job.file || {};
+    var file = ev.file || {};
     $("r-video").src = file.url || "";
-    $("r-video").poster = job.thumb || "";
+    $("r-video").poster = ev.thumb || "";
     $("r-dl").href = file.url || "#";
-    $("r-meta").textContent = [job.title, humanSize(file.size), "خد " + Math.max(1, Math.round((job.took || 0) / 60)) + " دقيقة"]
-      .filter(Boolean).join(" · ");
+    $("r-meta").textContent = [ev.title, humanSize(file.size),
+      "خد " + Math.max(1, Math.round((ev.took || 0) / 60)) + " دقيقة"].filter(Boolean).join(" · ");
     $("r-share").onclick = function () {
-      var text = (job.title || "فيديو") + "\n" + (file.url || "");
-      if (navigator.share) navigator.share({ title: job.title || "فيديو", text: text }).catch(function () {});
+      var text = (ev.title || "فيديو") + "\n" + (file.url || "");
+      if (navigator.share) navigator.share({ title: ev.title || "فيديو", text: text }).catch(function () {});
       else navigator.clipboard.writeText(text).then(function () { $("r-share").textContent = "اتنسخ"; });
     };
   }
@@ -215,7 +217,7 @@
   function loadHistory() {
     var box = $("history");
     box.innerHTML = '<p class="muted">بنحمّل القائمة…</p>';
-    fetch(RAW("history.json") + "?t=" + Date.now(), { cache: "no-store" })
+    fetch(RAW("history.json"), { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         var items = (data.items || []).slice(0, 60);
@@ -237,7 +239,8 @@
           t.textContent = it.title || "فيديو";
           var s = document.createElement("span");
           var d = new Date((it.at || 0) * 1000);
-          s.textContent = [humanSize(it.size), it.audio ? "صوت" : (it.quality && it.quality !== "best" ? it.quality + "p" : "أعلى جودة"),
+          s.textContent = [humanSize(it.size),
+            it.audio ? "صوت" : (it.quality && it.quality !== "best" ? it.quality + "p" : "أعلى جودة"),
             d.toLocaleDateString("ar-EG")].filter(Boolean).join(" · ");
           txt.appendChild(t); txt.appendChild(s);
           var a = document.createElement("a");
@@ -259,7 +262,7 @@
     var v = (input.value || "").replace(/\D/g, "");
     if (!v) return null;
     if (v.length !== 4) return "bad";
-    var mm = parseInt(v.slice(0, 2), 10), ss = parseInt(v.slice(2), 10);
+    var ss = parseInt(v.slice(2), 10);
     if (ss > 59) return "bad";
     return v;
   }
@@ -366,7 +369,6 @@
       show("steps");
       $("steps-title").textContent = saved.kind === "info" ? "بنجهّز المعاينة…" : "بنحمّل الفيديو…";
       startTimer();
-      poll();
     } catch (e) {}
   }
 
@@ -375,9 +377,11 @@
     .then(function (c) {
       cfg = c;
       wire();
-      checkService();
-      setInterval(checkService, 60000);
       restore();
+      pollEvents();
+      setInterval(function () {
+        if (lastHb && Date.now() - lastHb > 900000) setPill(false);
+      }, 60000);
     })
     .catch(function () {
       err("الصفحة مش مظبوطة", "ملف الإعدادات مش موجود. افتح الصفحة من اللينك الرسمي.");
