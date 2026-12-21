@@ -1,5 +1,5 @@
 {
- "heartbeat": 1797844378,
+ "heartbeat": 1797844685,
  "run": "50757716370",
  "jobs": {
   "6f2dc464bdfe43e1944237af": {
@@ -281,50 +281,6 @@
     }
    ],
    "extractor": "Facebook"
-  },
-  "t1797801281": {
-   "id": "t1797801281",
-   "at": 1797801344,
-   "kind": "video",
-   "state": "done",
-   "started": 1797801341,
-   "url": "https://www.facebook.com/reel/1586953046265419/",
-   "step": "بنجيب بيانات الفيديو...",
-   "ended": 1797801344,
-   "title": "لا تقنطوا من رحمة الله#قران_كريم_ارح_سمعك_وقلبك #عليه_افضل_الصلاه_والسلام #اكتب_شي_توجر_عليه",
-   "uploader": "قــرآن الكريم",
-   "duration": 39.722,
-   "thumb": "https://scontent-iad6-1.xx.fbcdn.net/v/t15.5256-10/786467723_937234315416386_9217091483373491294_n.jpg?stp=dst-jpg_tt6&cstp=mx1080x1920&ctp=s960x960&_nc_cat=101&_nc_map=urlgen_bucketless&ccb=1-7&_nc_sid=50ce42&_nc_ohc=_aM8kuqAlW0Q7kNvwGyreqe&_nc_oc=Adr935-_mG6VrsajqOVh5v8NEunTUZciG6sW1-b4zfWkuA7WAoSd6rkf-ur1ah-x2Fo&_nc_zt=23&_nc_ht=scontent-iad6-1.xx&_nc_gid=AvJcDMJBjkuT0jkIIxSWBw&_nc_ss=70389&oh=00_AQU7S94tSr-Oz52q_th1ek3kbiTWSrY88sM4uTfls3jDkw&oe=6B2E134A",
-   "formats": [
-    {
-     "h": 1920,
-     "ext": "mp4",
-     "size": 0
-    },
-    {
-     "h": 1280,
-     "ext": "mp4",
-     "size": 0
-    },
-    {
-     "h": 960,
-     "ext": "mp4",
-     "size": 0
-    },
-    {
-     "h": 640,
-     "ext": "mp4",
-     "size": 0
-    }
-   ],
-   "extractor": "Facebook"
-  },
-  "t1797801278": {
-   "id": "t1797801278",
-   "at": 1797801339,
-   "kind": "info",
-   "state": "error",
-   "error": "اللينك مش صحيح."
   }
  }
 }
