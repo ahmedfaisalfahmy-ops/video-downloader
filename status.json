@@ -1,17 +1,5 @@
 {
- "heartbeat": 1798100350,
+ "heartbeat": 1798100657,
  "run": "51519797388",
- "jobs": {
-  "0189eb6c6e7441e68153315a": {
-   "id": "0189eb6c6e7441e68153315a",
-   "at": 1798057302,
-   "kind": "info",
-   "state": "error",
-   "started": 1798057298,
-   "url": "https://www.facebook.com/share/v/1EWQ7M5sZg/",
-   "step": "بنجيب بيانات الفيديو...",
-   "ended": 1798057302,
-   "error": "حصل خطأ وأحنا بنحمّل الفيديو."
-  }
- }
+ "jobs": {}
 }
